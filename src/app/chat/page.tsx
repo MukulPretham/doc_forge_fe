@@ -119,6 +119,19 @@ export default function ChatPage() {
     setConversations(c.conversations);
   }, []);
 
+  const resyncStatus = useCallback(
+    async (convId: string) => {
+      const c = await api.conversations();
+      setConversations(c.conversations);
+      const conv = c.conversations.find((x) => x.id === convId);
+      if (conv) {
+        setActive((a) => (a ? { ...a, status: conv.status } : a));
+        setStatus(conv.status as ChatStatus);
+      }
+    },
+    [],
+  );
+
   const send = useCallback(
     async (text: string, convId?: string) => {
       const id = convId ?? active?.id;
@@ -137,12 +150,19 @@ export default function ChatPage() {
           createdAt: new Date().toISOString(),
         },
       ]);
+      let finished = false;
       try {
         await streamChat(id, text, (ev) => {
           if (ev.event === "token") setStreaming((s) => s + ev.data.content);
-          else applySse(ev, id);
+          else {
+            if (ev.event === "done" || ev.event === "error") finished = true;
+            applySse(ev, id);
+          }
         });
         setStreaming("");
+        if (!finished) {
+          await resyncStatus(id);
+        }
         const m = await api.messages(id);
         setMessages(m.messages);
         const d = await api.drafts(id);
@@ -160,7 +180,7 @@ export default function ChatPage() {
         await refreshConversations();
       }
     },
-    [active, applySse, refreshConversations],
+    [active, applySse, refreshConversations, resyncStatus],
   );
 
   const push = useCallback(async () => {
@@ -169,8 +189,15 @@ export default function ChatPage() {
     setQuota(null);
     setStreaming("");
     setActivity([]);
+    let finished = false;
     try {
-      await streamPush(active.id, (ev) => applySse(ev, active.id));
+      await streamPush(active.id, (ev) => {
+        if (ev.event === "done" || ev.event === "error") finished = true;
+        applySse(ev, active.id);
+      });
+      if (!finished) {
+        await resyncStatus(active.id);
+      }
       await refreshConversations();
     } catch (err) {
       setStatus("error");
@@ -179,7 +206,7 @@ export default function ChatPage() {
       setRunning(false);
       await refreshConversations();
     }
-  }, [active, applySse, refreshConversations]);
+  }, [active, applySse, refreshConversations, resyncStatus]);
 
   const createConversation = useCallback(async () => {
     if (!selection.repo || !selection.provider || !selection.model || busy) return;

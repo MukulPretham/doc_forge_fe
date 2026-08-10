@@ -1,0 +1,322 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { api, streamChat, streamPush, type SseEvent } from "@/lib/api";
+import ChatWindow from "@/components/ChatWindow";
+import Composer from "@/components/Composer";
+import DraftCards from "@/components/DraftCards";
+import ModelSelect from "@/components/ModelSelect";
+import PrCard from "@/components/PrCard";
+import ProfileMenu from "@/components/ProfileMenu";
+import RepoSelect, { type Selection } from "@/components/RepoSelect";
+import Sidebar from "@/components/Sidebar";
+import type {
+  ActivityEntry,
+  ChatStatus,
+  Conversation,
+  Draft,
+  Message,
+  ProviderDef,
+  QuotaInfo,
+  User,
+} from "@/lib/types";
+
+export default function ChatPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
+  const [providers, setProviders] = useState<ProviderDef[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selection, setSelection] = useState<Selection>({ repo: null, provider: null, model: null });
+  const [active, setActive] = useState<Conversation | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [streaming, setStreaming] = useState("");
+  const [activity, setActivity] = useState<ActivityEntry[]>([]);
+  const [status, setStatus] = useState<ChatStatus>("idle");
+  const [quota, setQuota] = useState<QuotaInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const runningRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .me()
+      .then((u) => {
+        if (cancelled) return;
+        setUser(u);
+        return Promise.all([api.models(), api.conversations()]).then(([p, c]) => {
+          if (cancelled) return;
+          setProviders(p.providers);
+          setConversations(c.conversations);
+        });
+      })
+      .catch(() => {
+        if (!cancelled) router.replace("/");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  const setRunning = (v: boolean) => {
+    runningRef.current = v;
+    setBusy(v);
+  };
+
+  const applySse = useCallback(
+    (ev: SseEvent, convId: string) => {
+      switch (ev.event) {
+        case "token":
+          setStreaming((s) => s + ev.data.content);
+          break;
+        case "node": {
+          const node = ev.data.node;
+          setActivity((a) => [...a, { node, at: Date.now() }]);
+          if (node === "review") setStatus("running");
+          break;
+        }
+        case "interrupt":
+          if (Array.isArray(ev.data.drafts)) {
+            setDrafts(
+              ev.data.drafts.map((d, i) => ({
+                id: `${convId}-${i}-${d.path}`,
+                conversationId: convId,
+                path: d.path,
+                content: d.content,
+                status: "draft",
+                createdAt: new Date().toISOString(),
+              })),
+            );
+          }
+          setStatus("review");
+          break;
+        case "done":
+          setStatus((ev.data.status as ChatStatus) ?? "idle");
+          if (ev.data.prUrl) {
+            setActive((a) =>
+              a
+                ? { ...a, status: "pr_open", prUrl: ev.data.prUrl ?? null, prNumber: ev.data.prNumber ?? null }
+                : a,
+            );
+          }
+          setDrafts([]);
+          setActivity([]);
+          break;
+        case "error":
+          if (ev.data.quota) setQuota({ quota: true, provider: ev.data.provider, model: ev.data.model, message: ev.data.message });
+          setStatus("error");
+          break;
+        default:
+          break;
+      }
+    },
+    [],
+  );
+
+  const refreshConversations = useCallback(async () => {
+    const c = await api.conversations();
+    setConversations(c.conversations);
+  }, []);
+
+  const send = useCallback(
+    async (text: string, convId?: string) => {
+      const id = convId ?? active?.id;
+      if (!id || runningRef.current) return;
+      setRunning(true);
+      setQuota(null);
+      setStreaming("");
+      setActivity([]);
+      setMessages((m) => [
+        ...m,
+        {
+          id: `local-${Date.now()}`,
+          conversationId: id,
+          role: "user",
+          content: { text },
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      try {
+        await streamChat(id, text, (ev) => {
+          if (ev.event === "token") setStreaming((s) => s + ev.data.content);
+          else applySse(ev, id);
+        });
+        setStreaming("");
+        const m = await api.messages(id);
+        setMessages(m.messages);
+        const d = await api.drafts(id);
+        setDrafts(d.drafts);
+        setStatus((s) => {
+          if (d.drafts.length > 0) return "review";
+          return s;
+        });
+        await refreshConversations();
+      } catch (err) {
+        setStatus("error");
+        setQuota({ quota: false, message: (err as Error).message });
+      } finally {
+        setRunning(false);
+        await refreshConversations();
+      }
+    },
+    [active, applySse, refreshConversations],
+  );
+
+  const push = useCallback(async () => {
+    if (!active || runningRef.current) return;
+    setRunning(true);
+    setQuota(null);
+    setStreaming("");
+    setActivity([]);
+    try {
+      await streamPush(active.id, (ev) => applySse(ev, active.id));
+      await refreshConversations();
+    } catch (err) {
+      setStatus("error");
+      setQuota({ quota: false, message: (err as Error).message });
+    } finally {
+      setRunning(false);
+      await refreshConversations();
+    }
+  }, [active, applySse, refreshConversations]);
+
+  const createConversation = useCallback(async () => {
+    if (!selection.repo || !selection.provider || !selection.model || busy) return;
+    setQuota(null);
+    try {
+      const { conversation } = await api.createConversation({
+        repoOwner: selection.repo.owner,
+        repoName: selection.repo.name,
+        branch: selection.repo.defaultBranch,
+        provider: selection.provider,
+        model: selection.model,
+      });
+      setActive(conversation);
+      setMessages([]);
+      setDrafts([]);
+      setStreaming("");
+      setActivity([]);
+      setStatus("active");
+      await refreshConversations();
+      setSelection({ repo: null, provider: null, model: null });
+      await send("Generate documentation for this repository.", conversation.id);
+    } catch (err) {
+      setQuota({ quota: false, message: (err as Error).message });
+    }
+  }, [selection, busy, refreshConversations, send]);
+
+  const loadConversation = useCallback(
+    async (id: string) => {
+      if (runningRef.current) return;
+      const conv = conversations.find((c) => c.id === id);
+      if (!conv) return;
+      setActive(conv);
+      setQuota(null);
+      setActivity([]);
+      setStreaming("");
+      try {
+        const [m, d] = await Promise.all([api.messages(id), api.drafts(id)]);
+        setMessages(m.messages);
+        setDrafts(d.drafts);
+        setStatus(conv.status as ChatStatus);
+      } catch (err) {
+        setQuota({ quota: false, message: (err as Error).message });
+      }
+    },
+    [conversations],
+  );
+
+  if (!user) {
+    return (
+      <main className="flex flex-1 items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-700 border-t-zinc-300" />
+      </main>
+    );
+  }
+
+  return (
+    <div className="flex h-screen flex-1 overflow-hidden">
+      <Sidebar
+        user={user}
+        conversations={conversations}
+        activeId={active?.id ?? null}
+        onSelect={loadConversation}
+        onNew={() => {
+          setActive(null);
+          setMessages([]);
+          setDrafts([]);
+          setStatus("idle");
+          setQuota(null);
+        }}
+      />
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-4 border-b border-zinc-800 bg-zinc-950 px-6 py-3">
+          {active ? (
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-zinc-100">
+                {active.repoOwner}/{active.repoName}
+              </p>
+              <p className="truncate text-xs text-zinc-500">
+                {active.branch} · {active.model}
+                {active.prUrl ? " · PR open" : ""}
+              </p>
+            </div>
+          ) : (
+            <div>
+              <p className="text-sm font-semibold text-zinc-100">New conversation</p>
+              <p className="text-xs text-zinc-500">Pick a repository and model to begin</p>
+            </div>
+          )}
+          <div className="flex items-center gap-3">
+            <RepoSelect value={selection} onChange={setSelection} disabled={busy} />
+            <ModelSelect value={selection} onChange={setSelection} disabled={busy} />
+            <ProfileMenu user={user} />
+          </div>
+        </header>
+
+        {!active && (
+          <div className="flex items-center justify-center border-b border-zinc-800 bg-zinc-950 px-6 py-4">
+            <button
+              onClick={createConversation}
+              disabled={!selection.repo || !selection.model || busy}
+              className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+            >
+              {busy ? "Starting…" : "Start generating docs"}
+            </button>
+          </div>
+        )}
+
+        {quota && (
+          <div className="border-b border-amber-600/30 bg-amber-500/10 px-6 py-2.5 text-sm text-amber-300">
+            {quota.quota ? (
+              <>
+                The model <span className="font-semibold">{quota.model}</span> ({quota.provider}) has
+                reached its quota and is currently unavailable. Select a different model to continue.
+              </>
+            ) : (
+              <>{quota.message}</>
+            )}
+          </div>
+        )}
+
+        <ChatWindow
+          messages={messages}
+          streaming={streaming}
+          activity={activity}
+          providers={providers}
+          provider={active?.provider ?? null}
+          model={active?.model ?? null}
+        />
+
+        {drafts.length > 0 && status === "review" && <DraftCards drafts={drafts} />}
+        {status === "pr_open" && active?.prUrl && (
+          <PrCard url={active.prUrl} number={active.prNumber} repo={`${active.repoOwner}/${active.repoName}`} />
+        )}
+
+        <Composer status={status} onSend={send} onPush={push} hasDrafts={drafts.length > 0} />
+      </main>
+    </div>
+  );
+}

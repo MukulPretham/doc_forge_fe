@@ -48,9 +48,12 @@ export default function Composer({ status, onSend, onPush, hasDrafts }: Props) {
         <button
           onClick={submit}
           disabled={running || text.trim() === ""}
-          className="rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
+          className="flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
         >
-          Send
+          {running && (
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-zinc-950/30 border-t-zinc-950" />
+          )}
+          {running ? "Working…" : "Send"}
         </button>
         {review && (
           <button

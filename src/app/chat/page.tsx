@@ -128,8 +128,21 @@ export default function ChatPage() {
         setActive((a) => (a ? { ...a, status: conv.status } : a));
         setStatus(conv.status as ChatStatus);
       }
+      return conv?.status ?? "running";
     },
     [],
+  );
+
+  const pollUntilSettled = useCallback(
+    async (convId: string) => {
+      const deadline = Date.now() + 60_000;
+      let current = "running";
+      while (Date.now() < deadline && current === "running") {
+        await new Promise((r) => setTimeout(r, 5_000));
+        current = await resyncStatus(convId);
+      }
+    },
+    [resyncStatus],
   );
 
   const send = useCallback(
@@ -161,7 +174,7 @@ export default function ChatPage() {
         });
         setStreaming("");
         if (!finished) {
-          await resyncStatus(id);
+          await pollUntilSettled(id);
         }
         const m = await api.messages(id);
         setMessages(m.messages);
@@ -180,7 +193,7 @@ export default function ChatPage() {
         await refreshConversations();
       }
     },
-    [active, applySse, refreshConversations, resyncStatus],
+    [active, applySse, refreshConversations, pollUntilSettled],
   );
 
   const push = useCallback(async () => {
@@ -196,7 +209,7 @@ export default function ChatPage() {
         applySse(ev, active.id);
       });
       if (!finished) {
-        await resyncStatus(active.id);
+        await pollUntilSettled(active.id);
       }
       await refreshConversations();
     } catch (err) {
@@ -206,7 +219,7 @@ export default function ChatPage() {
       setRunning(false);
       await refreshConversations();
     }
-  }, [active, applySse, refreshConversations, resyncStatus]);
+  }, [active, applySse, refreshConversations, pollUntilSettled]);
 
   const createConversation = useCallback(async () => {
     if (!selection.repo || !selection.provider || !selection.model || busy) return;
@@ -327,6 +340,32 @@ export default function ChatPage() {
             )}
           </div>
         )}
+
+        <div className="flex items-center justify-center gap-2 border-b border-zinc-800 bg-zinc-950 px-6 py-1.5">
+          <span
+            className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ${
+              status === "running"
+                ? "bg-amber-500/10 text-amber-300"
+                : status === "review"
+                  ? "bg-blue-500/10 text-blue-300"
+                  : status === "pr_open"
+                    ? "bg-emerald-500/10 text-emerald-300"
+                    : status === "error"
+                      ? "bg-red-500/10 text-red-300"
+                      : "bg-zinc-800/60 text-zinc-400"
+            }`}
+          >
+            {status === "running" && (
+              <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
+            )}
+            {status === "idle" && "Idle"}
+            {status === "active" && "New conversation"}
+            {status === "running" && "Running — generating docs…"}
+            {status === "review" && "Reviewing drafts"}
+            {status === "pr_open" && "Pull request open"}
+            {status === "error" && "Error — see banner"}
+          </span>
+        </div>
 
         <ChatWindow
           messages={messages}

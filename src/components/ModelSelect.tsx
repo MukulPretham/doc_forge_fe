@@ -19,9 +19,19 @@ export default function ModelSelect({ value, onChange, disabled }: Props) {
   useEffect(() => {
     api
       .models()
-      .then((r) => setProviders(r.providers))
+      .then((r) => {
+        setProviders(r.providers);
+        if (!value.model) {
+          const openrouter = r.providers.find((p) => p.id === "openrouter");
+          const auto = openrouter?.models.find((m) => m.id === "auto");
+          if (openrouter && auto && (!auto.status || auto.status.available)) {
+            onChange({ ...value, provider: openrouter.id, model: auto.id });
+          }
+        }
+      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const available = useMemo(

@@ -128,9 +128,12 @@ async function streamPost(
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const ev of parseSseChunk(lines.join("\n"))) onEvent(ev);
+    let idx: number;
+    while ((idx = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      for (const ev of parseSseChunk(block)) onEvent(ev);
+    }
   }
   if (buffer.trim()) for (const ev of parseSseChunk(buffer)) onEvent(ev);
 }

@@ -224,32 +224,57 @@ export default function ChatPage() {
     }
   }, [active, applySse, refreshConversations, pollUntilSettled]);
 
+  const startConversation = useCallback(
+    async (message: string): Promise<boolean> => {
+      if (!selection.repo || !selection.provider || !selection.model || busy) return false;
+      setQuota(null);
+      setBusy(true);
+      try {
+        const { conversation } = await api.createConversation({
+          repoOwner: selection.repo.owner,
+          repoName: selection.repo.name,
+          branch: selection.repo.defaultBranch,
+          provider: selection.provider,
+          model: selection.model,
+        });
+        setBusy(false);
+        setActive(conversation);
+        setMessages([]);
+        setDrafts([]);
+        setStreaming("");
+        setActivity([]);
+        setStatus("running");
+        setSelection({ repo: null, provider: null, model: null });
+        await send(message, conversation.id);
+        return true;
+      } catch (err) {
+        setBusy(false);
+        setQuota({ quota: false, message: (err as Error).message });
+        return false;
+      }
+    },
+    [selection, busy, send],
+  );
+
   const createConversation = useCallback(async () => {
-    if (!selection.repo || !selection.provider || !selection.model || busy) return;
-    setQuota(null);
-    setBusy(true);
-    try {
-      const { conversation } = await api.createConversation({
-        repoOwner: selection.repo.owner,
-        repoName: selection.repo.name,
-        branch: selection.repo.defaultBranch,
-        provider: selection.provider,
-        model: selection.model,
-      });
-      setBusy(false);
-      setActive(conversation);
-      setMessages([]);
-      setDrafts([]);
-      setStreaming("");
-      setActivity([]);
-      setStatus("running");
-      setSelection({ repo: null, provider: null, model: null });
-      await send("Generate documentation for this repository.", conversation.id);
-    } catch (err) {
-      setBusy(false);
-      setQuota({ quota: false, message: (err as Error).message });
-    }
-  }, [selection, busy, send]);
+    await startConversation("Generate documentation for this repository.");
+  }, [startConversation]);
+
+  const newConversationSend = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (active) return send(text, active.id);
+      if (busy) return false;
+      if (!selection.repo || !selection.provider || !selection.model) {
+        setQuota({
+          quota: false,
+          message: "Pick a repository and a model from the top bar first, then send your message.",
+        });
+        return false;
+      }
+      return startConversation(text);
+    },
+    [active, busy, selection, send, startConversation],
+  );
 
   const loadConversation = useCallback(
     async (id: string) => {
@@ -386,9 +411,7 @@ export default function ChatPage() {
           <PrCard url={active.prUrl} number={active.prNumber} repo={`${active.repoOwner}/${active.repoName}`} />
         )}
 
-        {active && (
-          <Composer status={status} onSend={send} onPush={push} hasDrafts={drafts.length > 0} />
-        )}
+        <Composer status={status} onSend={newConversationSend} onPush={push} hasDrafts={drafts.length > 0} />
       </main>
     </div>
   );

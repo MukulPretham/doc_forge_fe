@@ -11,7 +11,7 @@ import type {
 
 const BASE = "/api";
 const REQUEST_TIMEOUT_MS = 60_000;
-const STREAM_SILENCE_MS = 45_000;
+const STREAM_SILENCE_MS = 120_000;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
@@ -170,7 +170,7 @@ async function streamPost(
     if (buffer.trim()) for (const ev of parseSseChunk(buffer)) onEvent(ev);
   } catch (err) {
     if (controller.signal.aborted) {
-      throw new Error("Connection lost — the run was cancelled. Please try again.");
+      throw new Error("The agent went silent for too long — the run was cancelled. Please try again.");
     }
     throw err;
   } finally {

@@ -10,16 +10,28 @@ import type {
 } from "./types";
 
 const BASE = "/api";
+const REQUEST_TIMEOUT_MS = 60_000;
+const STREAM_SILENCE_MS = 45_000;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    credentials: "include",
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      credentials: "include",
+      signal: controller.signal,
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...init?.headers,
+      },
+    });
+  } catch (err) {
+    throw new Error(controller.signal.aborted ? "Request timed out — please try again." : (err as Error).message);
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -104,13 +116,31 @@ async function streamPost(
   body: Record<string, unknown>,
   onEvent: (ev: SseEvent) => void,
 ): Promise<void> {
-  const res = await fetch(`${BASE}${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const controller = new AbortController();
+  let lastDataAt = Date.now();
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastDataAt > STREAM_SILENCE_MS) controller.abort();
+  }, 5_000);
+
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method: "POST",
+      credentials: "include",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    clearInterval(watchdog);
+    throw new Error(
+      controller.signal.aborted
+        ? "No response from the server — the run was cancelled. Please try again."
+        : (err as Error).message,
+    );
+  }
   if (!res.ok || !res.body) {
+    clearInterval(watchdog);
     let message = `Stream failed (${res.status})`;
     try {
       const parsed = await res.json();
@@ -121,21 +151,31 @@ async function streamPost(
     throw new Error(message);
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buffer.indexOf("\n\n")) !== -1) {
-      const block = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      for (const ev of parseSseChunk(block)) onEvent(ev);
+  try {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      lastDataAt = Date.now();
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf("\n\n")) !== -1) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        for (const ev of parseSseChunk(block)) onEvent(ev);
+      }
     }
+    if (buffer.trim()) for (const ev of parseSseChunk(buffer)) onEvent(ev);
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error("Connection lost — the run was cancelled. Please try again.");
+    }
+    throw err;
+  } finally {
+    clearInterval(watchdog);
   }
-  if (buffer.trim()) for (const ev of parseSseChunk(buffer)) onEvent(ev);
 }
 
 export function describeModel(providers: ProviderDef[], provider: string, model: string): string {

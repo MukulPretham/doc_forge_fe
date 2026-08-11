@@ -73,7 +73,6 @@ export default function ChatPage() {
         case "node": {
           const node = ev.data.node;
           setActivity((a) => [...a, { node, at: Date.now() }]);
-          if (node === "review") setStatus("running");
           break;
         }
         case "interrupt":
@@ -150,6 +149,7 @@ export default function ChatPage() {
       const id = convId ?? active?.id;
       if (!id || runningRef.current) return;
       setRunning(true);
+      setStatus("running");
       setQuota(null);
       setStreaming("");
       setActivity([]);
@@ -199,6 +199,7 @@ export default function ChatPage() {
   const push = useCallback(async () => {
     if (!active || runningRef.current) return;
     setRunning(true);
+    setStatus("running");
     setQuota(null);
     setStreaming("");
     setActivity([]);

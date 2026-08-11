@@ -145,9 +145,9 @@ export default function ChatPage() {
   );
 
   const send = useCallback(
-    async (text: string, convId?: string) => {
+    async (text: string, convId?: string): Promise<boolean> => {
       const id = convId ?? active?.id;
-      if (!id || runningRef.current) return;
+      if (!id || runningRef.current) return false;
       setRunning(true);
       setStatus("running");
       setQuota(null);
@@ -185,9 +185,11 @@ export default function ChatPage() {
           return s;
         });
         await refreshConversations();
+        return true;
       } catch (err) {
         setStatus("error");
         setQuota({ quota: false, message: (err as Error).message });
+        return false;
       } finally {
         setRunning(false);
         await refreshConversations();
@@ -225,6 +227,7 @@ export default function ChatPage() {
   const createConversation = useCallback(async () => {
     if (!selection.repo || !selection.provider || !selection.model || busy) return;
     setQuota(null);
+    setBusy(true);
     try {
       const { conversation } = await api.createConversation({
         repoOwner: selection.repo.owner,
@@ -233,19 +236,20 @@ export default function ChatPage() {
         provider: selection.provider,
         model: selection.model,
       });
+      setBusy(false);
       setActive(conversation);
       setMessages([]);
       setDrafts([]);
       setStreaming("");
       setActivity([]);
-      setStatus("active");
-      await refreshConversations();
+      setStatus("running");
       setSelection({ repo: null, provider: null, model: null });
       await send("Generate documentation for this repository.", conversation.id);
     } catch (err) {
+      setBusy(false);
       setQuota({ quota: false, message: (err as Error).message });
     }
-  }, [selection, busy, refreshConversations, send]);
+  }, [selection, busy, send]);
 
   const loadConversation = useCallback(
     async (id: string) => {
@@ -382,7 +386,9 @@ export default function ChatPage() {
           <PrCard url={active.prUrl} number={active.prNumber} repo={`${active.repoOwner}/${active.repoName}`} />
         )}
 
-        <Composer status={status} onSend={send} onPush={push} hasDrafts={drafts.length > 0} />
+        {active && (
+          <Composer status={status} onSend={send} onPush={push} hasDrafts={drafts.length > 0} />
+        )}
       </main>
     </div>
   );

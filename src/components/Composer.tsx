@@ -5,7 +5,7 @@ import type { ChatStatus } from "@/lib/types";
 
 interface Props {
   status: ChatStatus;
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<boolean>;
   onPush: () => void;
   hasDrafts: boolean;
 }
@@ -14,12 +14,12 @@ export default function Composer({ status, onSend, onPush, hasDrafts }: Props) {
   const [text, setText] = useState("");
   const running = status === "running";
   const review = status === "review" && hasDrafts;
+  const locked = status === "pr_open";
 
-  const submit = () => {
+  const submit = async () => {
     const trimmed = text.trim();
-    if (!trimmed || running) return;
-    onSend(trimmed);
-    setText("");
+    if (!trimmed || running || locked) return;
+    if (await onSend(trimmed)) setText("");
   };
 
   return (
@@ -36,18 +36,20 @@ export default function Composer({ status, onSend, onPush, hasDrafts }: Props) {
           }}
           rows={2}
           placeholder={
-            review
-              ? "Give feedback to revise the drafts, or type 'push' to open the PR…"
-              : running
-                ? "DocForge is working…"
-                : "Message DocForge — e.g. \"generate documentation for this repo\"…"
+            locked
+              ? "Pull request is open — start a new conversation"
+              : review
+                ? "Give feedback to revise the drafts, or type 'push' to open the PR…"
+                : running
+                  ? "DocForge is working…"
+                  : "Message DocForge — e.g. \"generate documentation for this repo\"…"
           }
-          disabled={running}
+          disabled={running || locked}
           className="max-h-40 flex-1 resize-none rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 focus:border-zinc-600 disabled:opacity-50"
         />
         <button
           onClick={submit}
-          disabled={running || text.trim() === ""}
+          disabled={running || locked || text.trim() === ""}
           className="flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
         >
           {running && (

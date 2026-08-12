@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { Repo } from "@/lib/types";
+import Dropdown from "./Dropdown";
 
 export interface Selection {
   repo: Repo | null;
@@ -29,32 +30,26 @@ export default function RepoSelect({ value, onChange, disabled }: Props) {
       .finally(() => setLoading(false));
   }, []);
 
-  const selected = repos.find((r) => r.id === value.repo?.id);
-
   return (
-    <div className="relative">
+    <div className="w-full max-w-72">
       <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
         Repository
       </label>
-      <select
+      <Dropdown
+        ariaLabel="Select repository"
+        placeholder={loading ? "Loading repos…" : error ? "Failed to load repos" : "Select a repository"}
         disabled={disabled || loading}
-        value={selected?.id ?? ""}
-        onChange={(e) => {
-          const repo = repos.find((r) => r.id === Number(e.target.value)) ?? null;
+        value={value.repo ? String(value.repo.id) : ""}
+        options={repos.map((r) => ({
+          value: String(r.id),
+          label: r.fullName,
+          hint: r.private ? "private" : undefined,
+        }))}
+        onSelect={(v) => {
+          const repo = repos.find((r) => String(r.id) === v) ?? null;
           onChange({ ...value, repo });
         }}
-        className="w-full max-w-72 appearance-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none transition focus:border-zinc-600 disabled:opacity-50"
-      >
-        <option value="" disabled>
-          {loading ? "Loading repos…" : error ? "Failed to load repos" : "Select a repository"}
-        </option>
-        {repos.map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.fullName}
-            {r.private ? " (private)" : ""}
-          </option>
-        ))}
-      </select>
+      />
       {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
     </div>
   );

@@ -5,14 +5,15 @@ import type { ChatStatus } from "@/lib/types";
 
 interface Props {
   status: ChatStatus;
+  busy: boolean;
   onSend: (text: string) => Promise<boolean>;
   onPush: () => void;
   hasDrafts: boolean;
 }
 
-export default function Composer({ status, onSend, onPush, hasDrafts }: Props) {
+export default function Composer({ status, busy, onSend, onPush, hasDrafts }: Props) {
   const [text, setText] = useState("");
-  const running = status === "running";
+  const running = busy || status === "running";
   const review = status === "review" && hasDrafts;
   const locked = status === "pr_open";
 
@@ -23,7 +24,7 @@ export default function Composer({ status, onSend, onPush, hasDrafts }: Props) {
   };
 
   return (
-    <div className="border-t border-zinc-800 bg-zinc-950 px-6 py-3">
+    <div className="border-t border-zinc-800 bg-zinc-950 px-4 py-3 sm:px-6">
       <div className="mx-auto flex max-w-3xl items-end gap-2">
         <textarea
           value={text}

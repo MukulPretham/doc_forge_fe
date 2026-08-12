@@ -14,13 +14,33 @@ interface Props {
 }
 
 const nodeLabel: Record<string, string> = {
+  classify_intent: "Understanding your request",
   fetch_tree: "Fetching repository tree",
   select_files: "Selecting files to explore",
   explore: "Exploring codebase",
   draft_docs: "Drafting documentation",
   review: "Preparing drafts for review",
+  answer: "Answering your question",
   create_pr: "Opening pull request",
 };
+
+const INTERNAL_PREFIXES = [
+  "selected file(s) to explore:",
+  "drafting complete.",
+  "documentation summary",
+  "below is the documentation for the repository",
+  "i've created the following documentation",
+  "i've generated the following documentation",
+];
+
+function isInternalMessage(m: Message): boolean {
+  const text = (m.content?.text ?? "").trim();
+  if (text === "") return true;
+  if (m.content?.type === "tool") return true;
+  if (text.startsWith("{")) return true;
+  const lower = text.toLowerCase();
+  return INTERNAL_PREFIXES.some((p) => lower.startsWith(p));
+}
 
 export default function ChatWindow({
   messages,
@@ -37,7 +57,7 @@ export default function ChatWindow({
   }, [messages.length, streaming.length, activity.length]);
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-4">
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
       {messages.length === 0 && streaming === "" && activity.length === 0 && (
         <div className="mx-auto mt-16 max-w-lg text-center">
           <p className="text-lg font-medium text-zinc-300">No messages yet</p>
@@ -51,6 +71,7 @@ export default function ChatWindow({
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
         {messages.map((m) => {
           const text = m.content?.text ?? "";
+          if (m.role !== "user" && isInternalMessage(m)) return null;
           if (m.role === "user") {
             return (
               <div key={m.id} className="flex justify-end">

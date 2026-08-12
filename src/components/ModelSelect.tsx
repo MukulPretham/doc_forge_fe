@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { ProviderDef } from "@/lib/types";
+import Dropdown from "./Dropdown";
 import type { Selection } from "./RepoSelect";
 
 interface Props {
@@ -34,62 +35,53 @@ export default function ModelSelect({ value, onChange, disabled }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const available = useMemo(
-    () => providers.flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m.id }))),
-    [providers],
-  );
-  const unavailable = useMemo(
+  const groups = useMemo(
     () =>
-      providers
-        .flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m })))
-        .filter((x) => x.model.status && !x.model.status.available),
+      providers.map((p) => ({
+        label: p.label,
+        options: p.models.map((m) => {
+          const blocked = m.status && !m.status.available;
+          return {
+            value: `${p.id}:${m.id}`,
+            label: m.label,
+            disabled: !!blocked,
+            hint: blocked ? "quota reached" : undefined,
+          };
+        }),
+      })),
     [providers],
   );
 
-  const currentUnavailable = unavailable.some(
-    (x) => x.provider === value.provider && x.model.id === value.model,
-  );
+  const currentUnavailable = providers
+    .flatMap((p) => p.models.map((m) => ({ provider: p.id, model: m })))
+    .some((x) => x.provider === value.provider && x.model.id === value.model && x.model.status && !x.model.status.available);
+
+  const noModels = providers.every((p) => p.models.length === 0);
 
   return (
-    <div className="relative">
+    <div className="w-full max-w-72">
       <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-500">
         Model
       </label>
-      <select
+      <Dropdown
+        ariaLabel="Select model"
+        placeholder={loading ? "Loading models…" : error ? "Failed to load models" : "Select a model"}
         disabled={disabled || loading}
+        warn={currentUnavailable}
         value={value.model && value.provider ? `${value.provider}:${value.model}` : ""}
-        onChange={(e) => {
-          const [provider, ...rest] = e.target.value.split(":");
+        groups={groups}
+        onSelect={(v) => {
+          const [provider, ...rest] = v.split(":");
           onChange({ ...value, provider, model: rest.join(":") });
         }}
-        className={`w-full max-w-72 appearance-none rounded-lg border bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none transition focus:border-zinc-600 disabled:opacity-50 ${
-          currentUnavailable ? "border-amber-600/60" : "border-zinc-800"
-        }`}
-      >
-        <option value="" disabled>
-          {loading ? "Loading models…" : error ? "Failed to load models" : "Select a model"}
-        </option>
-        {providers.map((p) => (
-          <optgroup key={p.id} label={p.label}>
-            {p.models.map((m) => {
-              const blocked = m.status && !m.status.available;
-              return (
-                <option key={m.id} value={`${p.id}:${m.id}`} disabled={!!blocked}>
-                  {m.label}
-                  {blocked ? " — quota reached" : ""}
-                </option>
-              );
-            })}
-          </optgroup>
-        ))}
-      </select>
+      />
       {currentUnavailable && (
-        <p className="mt-1 max-w-72 text-xs text-amber-400">
+        <p className="mt-1 text-xs text-amber-400">
           This model is currently unavailable (quota reached). Pick another one.
         </p>
       )}
       {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
-      {available.length === 0 && !loading && !error && (
+      {noModels && !loading && !error && (
         <p className="mt-1 text-xs text-zinc-500">No API keys configured on the server.</p>
       )}
     </div>

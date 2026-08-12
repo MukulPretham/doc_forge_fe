@@ -36,6 +36,7 @@ export default function ChatPage() {
   const [status, setStatus] = useState<ChatStatus>("idle");
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const runningRef = useRef(false);
 
   useEffect(() => {
@@ -99,7 +100,7 @@ export default function ChatPage() {
                 : a,
             );
           }
-          setDrafts([]);
+          if (ev.data.status === "pr_open") setDrafts([]);
           setActivity([]);
           break;
         case "error":
@@ -256,10 +257,6 @@ export default function ChatPage() {
     [selection, busy, send],
   );
 
-  const createConversation = useCallback(async () => {
-    await startConversation("Generate documentation for this repository.");
-  }, [startConversation]);
-
   const newConversationSend = useCallback(
     async (text: string): Promise<boolean> => {
       if (active) return send(text, active.id);
@@ -267,7 +264,7 @@ export default function ChatPage() {
       if (!selection.repo || !selection.provider || !selection.model) {
         setQuota({
           quota: false,
-          message: "Pick a repository and a model from the top bar first, then send your message.",
+          message: "Pick a repository and a model first, then send your message.",
         });
         return false;
       }
@@ -285,6 +282,7 @@ export default function ChatPage() {
       setQuota(null);
       setActivity([]);
       setStreaming("");
+      setSidebarOpen(false);
       try {
         const [m, d] = await Promise.all([api.messages(id), api.drafts(id)]);
         setMessages(m.messages);
@@ -306,60 +304,75 @@ export default function ChatPage() {
   }
 
   return (
-    <div className="flex h-screen flex-1 overflow-hidden">
-      <Sidebar
-        user={user}
-        conversations={conversations}
-        activeId={active?.id ?? null}
-        onSelect={loadConversation}
-        onNew={() => {
-          setActive(null);
-          setMessages([]);
-          setDrafts([]);
-          setStatus("idle");
-          setQuota(null);
-        }}
-      />
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+      {sidebarOpen && (
+        <button
+          type="button"
+          aria-label="Close sidebar"
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+        />
+      )}
+      <div
+        className={`fixed inset-y-0 left-0 z-40 flex w-72 transform transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <Sidebar
+          user={user}
+          conversations={conversations}
+          activeId={active?.id ?? null}
+          onSelect={loadConversation}
+          onNew={() => {
+            setActive(null);
+            setMessages([]);
+            setDrafts([]);
+            setStatus("idle");
+            setQuota(null);
+            setSidebarOpen(false);
+          }}
+        />
+      </div>
 
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-4 border-b border-zinc-800 bg-zinc-950 px-6 py-3">
-          {active ? (
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-zinc-100">
-                {active.repoOwner}/{active.repoName}
-              </p>
-              <p className="truncate text-xs text-zinc-500">
-                {active.branch} · {active.model}
-                {active.prUrl ? " · PR open" : ""}
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-sm font-semibold text-zinc-100">New conversation</p>
-              <p className="text-xs text-zinc-500">Pick a repository and model to begin</p>
-            </div>
-          )}
-          <div className="flex items-center gap-3">
-            <RepoSelect value={selection} onChange={setSelection} disabled={busy} />
-            <ModelSelect value={selection} onChange={setSelection} disabled={busy} />
+      <DraftCards key={drafts.map((d) => d.id).join("|")} drafts={drafts} />
+
+      <main className="flex min-w-0 min-h-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-950 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              aria-label="Toggle sidebar"
+              onClick={() => setSidebarOpen((o) => !o)}
+              className="shrink-0 rounded-md p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 md:hidden"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-5 w-5" aria-hidden>
+                <path strokeLinecap="round" d="M3 5.5h14M3 10h14M3 14.5h14" />
+              </svg>
+            </button>
+            {active ? (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-zinc-100">
+                  {active.repoOwner}/{active.repoName}
+                </p>
+                <p className="truncate text-xs text-zinc-500">
+                  {active.branch} · {active.model}
+                  {active.prUrl ? " · PR open" : ""}
+                </p>
+              </div>
+            ) : (
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-zinc-100">New conversation</p>
+                <p className="truncate text-xs text-zinc-500">Pick a repository and model to begin</p>
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
             <ProfileMenu user={user} />
           </div>
         </header>
 
-        {!active && (
-          <div className="flex items-center justify-center border-b border-zinc-800 bg-zinc-950 px-6 py-4">
-            <button
-              onClick={createConversation}
-              disabled={!selection.repo || !selection.model || busy}
-              className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-40"
-            >
-              {busy ? "Starting…" : "Start generating docs"}
-            </button>
-          </div>
-        )}
-
         {quota && (
-          <div className="border-b border-amber-600/30 bg-amber-500/10 px-6 py-2.5 text-sm text-amber-300">
+          <div className="border-b border-amber-600/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-300 sm:px-6">
             {quota.quota ? (
               <>
                 The model <span className="font-semibold">{quota.model}</span> ({quota.provider}) has
@@ -371,7 +384,7 @@ export default function ChatPage() {
           </div>
         )}
 
-        <div className="flex items-center justify-center gap-2 border-b border-zinc-800 bg-zinc-950 px-6 py-1.5">
+        <div className="flex flex-wrap items-center justify-center gap-2 border-b border-zinc-800 bg-zinc-950 px-4 py-1.5 sm:px-6">
           <span
             className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium ${
               status === "running"
@@ -389,7 +402,7 @@ export default function ChatPage() {
               <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
             )}
             {status === "idle" && "Idle"}
-            {status === "active" && "New conversation"}
+            {status === "active" && "Ready"}
             {status === "running" && "Running — generating docs…"}
             {status === "review" && "Reviewing drafts"}
             {status === "pr_open" && "Pull request open"}
@@ -406,12 +419,21 @@ export default function ChatPage() {
           model={active?.model ?? null}
         />
 
-        {drafts.length > 0 && status === "review" && <DraftCards drafts={drafts} />}
         {status === "pr_open" && active?.prUrl && (
           <PrCard url={active.prUrl} number={active.prNumber} repo={`${active.repoOwner}/${active.repoName}`} />
         )}
 
-        <Composer status={status} onSend={newConversationSend} onPush={push} hasDrafts={drafts.length > 0} />
+        {!active && (
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-t border-zinc-800 bg-zinc-950 px-4 py-2.5 sm:px-6">
+            <span className="pb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              New conversation
+            </span>
+            <RepoSelect value={selection} onChange={setSelection} disabled={busy} />
+            <ModelSelect value={selection} onChange={setSelection} disabled={busy} />
+          </div>
+        )}
+
+        <Composer status={status} busy={busy} onSend={newConversationSend} onPush={push} hasDrafts={drafts.length > 0} />
       </main>
     </div>
   );
